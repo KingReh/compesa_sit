@@ -433,13 +433,18 @@ html, body, #root {
   background: linear-gradient(135deg, #165aab 0%, #034289 100%);
 }
 
+/* Seletor reforcado: o leaflet.css aplica width:auto em imagens do marker-pane,
+   o que deixava fotos 3x4 mais estreitas que o circulo. */
+.leaflet-container .leaflet-marker-pane .emp-fan__avatar img,
 .emp-fan__avatar img {
   position: absolute;
   inset: 0;
   z-index: 1;
   width: 100%;
   height: 100%;
+  max-width: none;
   object-fit: cover;
+  object-position: center 20%;
 }
 
 .emp-fan__initials {
