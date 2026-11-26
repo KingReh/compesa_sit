@@ -402,6 +402,306 @@ html, body, #root {
   border: 1px solid rgba(56, 189, 248, 0.4) !important;
 }
 
+/* ---------------------------------------------------------------------
+   Marcador de funcionários com menu radial (Painel Geográfico de Lotações)
+   Núcleo 40px · satélites 32px · raio 48/56px · grid de 8px
+   --------------------------------------------------------------------- */
+.custom-leaflet-marker-avatar {
+  transition: filter 0.3s ease;
+}
+
+/* Com um leque aberto, os demais marcadores recuam para dar foco. */
+.leaflet-container.emp-fan-active .custom-leaflet-marker-avatar:not(.is-open) {
+  filter: saturate(0.4) brightness(0.65);
+}
+
+.emp-fan {
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+
+.emp-fan__avatar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #165aab 0%, #034289 100%);
+}
+
+.emp-fan__avatar img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.emp-fan__initials {
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+/* Núcleo */
+.emp-fan__core {
+  position: relative;
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  border: 2px solid rgba(56, 189, 248, 0.8);
+  box-shadow: 0 6px 10px 0 rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.emp-fan__core:hover {
+  border-color: #ffffff;
+  box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.4);
+}
+
+.emp-fan__core:active {
+  transform: scale(0.9);
+  box-shadow: 0 2px 16px 0 rgba(0, 0, 0, 0.3);
+}
+
+.emp-fan.is-selected .emp-fan__core {
+  border-color: #fbbf24;
+  transform: scale(1.1);
+  box-shadow: 0 8px 16px 0 rgba(245, 158, 11, 0.3);
+}
+
+.is-open .emp-fan__core,
+.is-open .emp-fan.is-selected .emp-fan__core {
+  transform: scale(0.9);
+  border-color: #ffffff;
+  box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
+}
+
+/* Pulso existente */
+.emp-fan__pulse {
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+  background: rgba(56, 189, 248, 0.15);
+  animation: lotPing 2.5s ease-out infinite;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.emp-fan.is-selected .emp-fan__pulse {
+  background: rgba(251, 191, 36, 0.25);
+  animation-duration: 1.8s;
+}
+
+.is-open .emp-fan__pulse {
+  opacity: 0;
+}
+
+/* Selo +N → × (gira como o ícone da referência) */
+.emp-fan__badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  z-index: 4;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  color: #034289;
+  border: 1.5px solid #0b1220;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+.emp-fan__badge-count,
+.emp-fan__badge-close {
+  grid-area: 1 / 1;
+  transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
+}
+
+.emp-fan__badge-close {
+  font-size: 13px;
+  opacity: 0;
+  transform: rotate(-135deg) scale(0.5);
+}
+
+.is-open .emp-fan__badge {
+  background: #ffffff;
+  color: #0b1220;
+}
+
+.is-open .emp-fan__badge-count {
+  opacity: 0;
+  transform: rotate(180deg) scale(0.5);
+}
+
+.is-open .emp-fan__badge-close {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+/* Halo de leitura atrás do leque (melhora o contraste sobre o mapa) */
+.emp-fan__halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 0;
+  width: var(--halo);
+  height: var(--halo);
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(11, 18, 32, 0.6) 0%, rgba(11, 18, 32, 0.4) 70%, rgba(11, 18, 32, 0) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  transform: translate(-50%, -50%) scale(0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.is-open .emp-fan__halo {
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
+}
+
+/* Satélites */
+.emp-fan__sub {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+  border-radius: 9999px;
+  border: 2px solid rgba(56, 189, 248, 0.8);
+  background: transparent;
+  box-shadow: 0 6px 10px 0 rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(0, 0) scale(0.5);
+  transition:
+    transform 0.3s ease,
+    opacity 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    visibility 0s linear 0.3s;
+}
+
+/* Área de toque ampliada para 40px sem alterar o visual. */
+.emp-fan__sub::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+}
+
+.emp-fan__sub .emp-fan__initials {
+  font-size: 10px;
+}
+
+.is-open .emp-fan__sub {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(var(--x), var(--y)) scale(1);
+  transition:
+    transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--i) * 40ms),
+    opacity 0.2s ease calc(var(--i) * 40ms),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    visibility 0s;
+}
+
+.is-open .emp-fan__sub:hover,
+.is-open .emp-fan__sub:focus-visible {
+  transform: translate(var(--x), var(--y)) scale(1.15);
+  border-color: #ffffff;
+  box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.4);
+  outline: none;
+  z-index: 5;
+  transition-delay: 0s;
+}
+
+.is-open .emp-fan__sub:active {
+  transform: translate(var(--x), var(--y)) scale(0.9);
+}
+
+.emp-fan__sub.is-selected {
+  border-color: #fbbf24;
+}
+
+.emp-fan__sub--more .emp-fan__avatar {
+  background: #0b1220;
+}
+
+.emp-fan__sub--more .emp-fan__initials {
+  color: #38bdf8;
+  font-size: 10px;
+}
+
+/* Nome sob o satélite (somente com mouse/teclado, para não poluir o toque) */
+.emp-fan__label {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  margin-top: 4px;
+  max-width: 96px;
+  height: 16px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: rgba(12, 19, 34, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #e0f2fe;
+  font: 700 9px/14px system-ui, sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+@media (hover: hover) {
+  .is-open .emp-fan__sub:hover .emp-fan__label {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.is-open .emp-fan__sub:focus-visible .emp-fan__label {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emp-fan__sub,
+  .is-open .emp-fan__sub,
+  .emp-fan__halo,
+  .emp-fan__badge-count,
+  .emp-fan__badge-close {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}
+
 /* Custom styles for selects in filters */
 .lot-modal-select {
   appearance: none;

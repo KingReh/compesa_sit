@@ -206,6 +206,19 @@ function RoutePolyline({
 }
 
 // Controller component to center & handle map actions programmatically
+// Fecha o menu radial ao clicar em uma área vazia do mapa.
+function FanDismissHandler({ onDismiss }: { onDismiss: () => void }) {
+  const map = useMap();
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  useEffect(() => {
+    const handler = () => onDismissRef.current();
+    map.on('click', handler);
+    return () => { map.off('click', handler); };
+  }, [map]);
+  return null;
+}
+
 function MapController({
   coords,
   focusCoords,
@@ -360,35 +373,86 @@ function MultiSelectDropdown({
   );
 }
 
-// Custom Marker design with user avatar initials fallback
-function buildEmployeeMarkerIcon(emp: Employee, count: number, isSelected: boolean) {
-  const initials = (emp.nome || '?')
+// Escapa texto vindo do cadastro antes de montar o HTML do divIcon.
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getInitials(nome?: string): string {
+  return (nome || '?')
     .split(' ')
     .filter(Boolean)
     .slice(0, 2)
     .map((n) => n[0]?.toUpperCase())
     .join('');
+}
 
-  const innerPhoto = emp.foto
-    ? `<img src="${emp.foto}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:9999px;" onerror="this.style.display='none';this.parentElement.dataset.fallback='1';" />`
+// Chave estável de um ponto do mapa (unidade + funcionários alocados nela).
+function locationKey(d: { unidade: Unidade; emps: Employee[] }): string {
+  return `${d.unidade.id}-${d.emps.map(e => e.id).join('-')}`;
+}
+
+// Geometria do menu radial (grid de 8px): núcleo 40px, satélites 32px.
+const FAN_MAX_BUBBLES = 8;
+const FAN_BUBBLE = 32;
+
+function avatarHtml(emp: Employee): string {
+  const initials = escapeHtml(getInitials(emp.nome));
+  if (!emp.foto) return `<span class="emp-fan__initials">${initials}</span>`;
+  return `<img src="${escapeHtml(emp.foto)}" alt="" loading="lazy" onerror="this.remove()" /><span class="emp-fan__initials emp-fan__initials--under">${initials}</span>`;
+}
+
+// Marcador de funcionários com menu radial: ao abrir (classe .is-open aplicada no
+// elemento do Leaflet), os avatares se espalham em círculo com entrada escalonada.
+function buildEmployeeMarkerIcon(emps: Employee[], isSelected: boolean, selectedEmployeeId: string | null) {
+  const first = emps[0];
+  const count = emps.length;
+  const hasFan = count > 1;
+
+  const overflow = count > FAN_MAX_BUBBLES;
+  const shown = overflow ? emps.slice(0, FAN_MAX_BUBBLES - 1) : emps;
+  const slots = shown.length + (overflow ? 1 : 0);
+  // Raio cresce com a quantidade para os satélites não se sobreporem (múltiplos de 8).
+  const radius = slots <= 3 ? 48 : 56;
+  const halo = (radius + FAN_BUBBLE / 2 + 8) * 2;
+
+  const position = (i: number) => {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / slots;
+    return `--x:${Math.round(Math.cos(angle) * radius)}px;--y:${Math.round(Math.sin(angle) * radius)}px;--i:${i};`;
+  };
+
+  const subsHtml = hasFan
+    ? shown.map((emp, i) => {
+        const nome = escapeHtml(emp.nome || 'Sem nome');
+        const firstName = escapeHtml((emp.nome || '').split(' ')[0] || 'Sem nome');
+        const selClass = emp.id === selectedEmployeeId ? ' is-selected' : '';
+        return `<button type="button" class="emp-fan__sub${selClass}" data-emp-id="${escapeHtml(String(emp.id))}" style="${position(i)}" title="${nome}" aria-label="Ver ${nome}">
+            <span class="emp-fan__avatar">${avatarHtml(emp)}</span>
+            <span class="emp-fan__label">${firstName}</span>
+          </button>`;
+      }).join('') +
+      (overflow
+        ? `<button type="button" class="emp-fan__sub emp-fan__sub--more" data-fan-more="1" style="${position(shown.length)}" title="Ver todos os ${count} funcionários" aria-label="Ver todos os ${count} funcionários"><span class="emp-fan__avatar"><span class="emp-fan__initials">+${count - shown.length}</span></span></button>`
+        : '')
     : '';
 
-  const badgeHtml = count > 1
-    ? `<div style="position:absolute;bottom:-3px;right:-3px;background:#38bdf8;color:#034289;font-size:9px;font-weight:900;min-width:16px;height:16px;border-radius:9999px;display:flex;align-items:center;justify-content:center;border:1.5px solid #0b1220;padding:0 3px;box-shadow:0 2px 4px rgba(0,0,0,0.4);">+${count - 1}</div>`
+  const badgeHtml = hasFan
+    ? `<div class="emp-fan__badge" aria-hidden="true"><span class="emp-fan__badge-count">+${count - 1}</span><span class="emp-fan__badge-close">&times;</span></div>`
     : '';
-
-  const borderClass = isSelected ? 'border-amber-400 scale-110 shadow-amber-500/30' : 'border-brand-accent/80 hover:border-white hover:scale-105';
-  const pulseHtml = isSelected 
-    ? `<div style="position:absolute;inset:-8px;border-radius:9999px;background:rgba(251,191,36,0.25);animation:lotPing 1.8s ease-out infinite;"></div>`
-    : `<div style="position:absolute;inset:-6px;border-radius:9999px;background:rgba(56,189,248,0.15);animation:lotPing 2.5s ease-out infinite;"></div>`;
 
   return L.divIcon({
     html: `
-      <div style="position:relative;width:40px;height:40px;transition:all 0.2s ease;">
-        ${pulseHtml}
-        <div class="w-[40px] h-[40px] rounded-full border-2 ${borderClass} shadow-xl flex items-center justify-center text-white font-extrabold text-[11px] overflow-hidden bg-gradient-to-br from-[#165AAB] to-[#034289] relative select-none">
-          ${innerPhoto}
-          <span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;">${!emp.foto ? initials : ''}</span>
+      <div class="emp-fan${isSelected ? ' is-selected' : ''}" style="--halo:${halo}px;">
+        ${hasFan ? '<div class="emp-fan__halo"></div>' : ''}
+        <div class="emp-fan__pulse"></div>
+        ${subsHtml}
+        <div class="emp-fan__core">
+          <span class="emp-fan__avatar">${avatarHtml(first)}</span>
         </div>
         ${badgeHtml}
       </div>
@@ -484,6 +548,10 @@ export function LotacoesMapModal({
 
   const [activeTab, setActiveTab] = useState<'metrics' | 'list'>('metrics');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  // Menu radial aberto (chave do ponto) e popup de funcionários aberto (chave do ponto).
+  const [openFanKey, setOpenFanKey] = useState<string | null>(null);
+  const [popupKey, setPopupKey] = useState<string | null>(null);
+  const markerRefs = useRef(new Map<string, L.Marker>());
   const [focusCoords, setFocusCoords] = useState<[number, number] | null>(null);
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
   const [shouldFitBounds, setShouldFitBounds] = useState(true);
@@ -574,7 +642,9 @@ export function LotacoesMapModal({
       const target = e.target as HTMLElement | null;
       const isTyping = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
       if (e.key === 'Escape') {
-        if (isRulerActive) {
+        if (openFanKey) {
+          setOpenFanKey(null);
+        } else if (isRulerActive) {
           setIsRulerActive(false);
           resetRuler();
         } else {
@@ -597,7 +667,7 @@ export function LotacoesMapModal({
       document.body.style.overflow = 'unset';
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose, isRulerActive, rulerPoints.length, isRulerFinished]);
+  }, [isOpen, onClose, isRulerActive, rulerPoints.length, isRulerFinished, openFanKey]);
 
   // Unique filter option helpers
   const uniq = (arr: (string | undefined)[]) =>
@@ -966,6 +1036,105 @@ export function LotacoesMapModal({
       .filter((x): x is { unidade: Unidade; coords: [number, number]; empCount: number } => !!x);
   }, [unidades, selectedUnidade, mapLocations]);
 
+  // Ícones memorizados: o Leaflet só troca o elemento quando os dados mudam,
+  // o que preserva o elemento entre renderizações e permite animar o menu radial via classe.
+  const employeeMarkerIcons = useMemo(() => {
+    const icons = new Map<string, L.DivIcon>();
+    mapLocations.forEach((d) => {
+      const isUnitSelected = d.emps.some(e => e.id === selectedEmployeeId) || rulerPointNames.includes(d.unidade.nome);
+      icons.set(locationKey(d), buildEmployeeMarkerIcon(d.emps, isUnitSelected, selectedEmployeeId));
+    });
+    return icons;
+  }, [mapLocations, selectedEmployeeId, rulerPointNames]);
+
+  const popupLocation = useMemo(
+    () => (popupKey ? mapLocations.find(d => locationKey(d) === popupKey) ?? null : null),
+    [popupKey, mapLocations]
+  );
+
+  // Aplica/remove .is-open diretamente no elemento do marcador para disparar as transições.
+  useEffect(() => {
+    let container: Element | null = null;
+    markerRefs.current.forEach((marker, key) => {
+      const el = marker.getElement();
+      if (!el) return;
+      container = container ?? el.closest('.leaflet-container');
+      el.classList.toggle('is-open', key === openFanKey);
+    });
+    (container as Element | null)?.classList.toggle('emp-fan-active', !!openFanKey);
+  }, [openFanKey, employeeMarkerIcons]);
+
+  // O menu radial não convive com a régua nem com o modo "Apenas Unidades".
+  useEffect(() => {
+    if (isRulerActive || onlyUnitsMode) {
+      setOpenFanKey(null);
+      setPopupKey(null);
+    }
+  }, [isRulerActive, onlyUnitsMode]);
+
+  // Ao abrir o popup a partir de um satélite, rola a lista até o funcionário escolhido.
+  useEffect(() => {
+    if (!popupKey || !selectedEmployeeId) return;
+    // O conteúdo do popup é montado após o evento popupopen: tenta por alguns quadros.
+    let frame = 0;
+    let attempts = 0;
+    const tryScroll = () => {
+      const card = document.querySelector<HTMLElement>(`.geo-popup [data-popup-emp="${CSS.escape(String(selectedEmployeeId))}"]`);
+      const list = card?.closest<HTMLElement>('.overflow-y-auto');
+      if (card && list) {
+        list.scrollTop += card.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+        return;
+      }
+      if (++attempts < 20) frame = requestAnimationFrame(tryScroll);
+    };
+    frame = requestAnimationFrame(tryScroll);
+    return () => cancelAnimationFrame(frame);
+  }, [popupKey, selectedEmployeeId]);
+
+  const handleEmployeeMarkerClick = (
+    d: { unidade: Unidade; coords: [number, number]; emps: Employee[] },
+    e: L.LeafletMouseEvent
+  ) => {
+    const key = locationKey(d);
+    const orig = e.originalEvent as any;
+    if (orig) orig._sitRulerHandled = true;
+    if (isRulerActive) {
+      addRulerPoint(d.coords, d.unidade.nome);
+      return;
+    }
+
+    const target = orig?.target as HTMLElement | undefined;
+    const sub = target?.closest?.('[data-emp-id]') as HTMLElement | null;
+    if (sub) {
+      // Satélite: seleciona o funcionário e abre o popup do ponto já focado nele.
+      setSelectedEmployeeId(sub.dataset.empId ?? null);
+      setOpenFanKey(null);
+      setPopupKey(key);
+      return;
+    }
+    if (target?.closest?.('[data-fan-more]')) {
+      setOpenFanKey(null);
+      setPopupKey(key);
+      return;
+    }
+
+    if (d.emps.length === 1) {
+      setSelectedEmployeeId(d.emps[0].id);
+      setFocusCoords(d.coords);
+      setPopupKey(key);
+      return;
+    }
+
+    // Núcleo de um ponto com várias pessoas: abre/fecha o menu radial.
+    setPopupKey(null);
+    const willOpen = openFanKey !== key;
+    setOpenFanKey(willOpen ? key : null);
+    if (willOpen) {
+      // Garante espaço para o leque inteiro dentro da área visível do mapa.
+      (e.target as any)?._map?.panInside(d.coords, { padding: [96, 96] });
+    }
+  };
+
   if (!isOpen) return null;
 
   return createPortal(
@@ -1271,168 +1440,175 @@ export function LotacoesMapModal({
                 );
               })}
 
-              {/* Cluster and Unit markers rendering */}
+              {/* Marcadores de funcionários com menu radial */}
               {!onlyUnitsMode && mapLocations.map((d) => {
-                const markerKey = `${d.unidade.id}-${d.emps.map(e => e.id).join('-')}`;
-                const isUnitSelected = d.emps.some(e => e.id === selectedEmployeeId) || rulerPointNames.includes(d.unidade.nome);
-                const firstEmp = d.emps[0];
-
+                const markerKey = locationKey(d);
                 return (
                   <Marker
                     key={markerKey}
                     position={d.coords}
-                    icon={buildEmployeeMarkerIcon(firstEmp, d.emps.length, isUnitSelected)}
-                    eventHandlers={{
-                      click: (e) => {
-                        const orig = (e as any).originalEvent;
-                        if (orig) orig._sitRulerHandled = true;
-                        if (isRulerActive) {
-                          addRulerPoint(d.coords, d.unidade.nome);
-                          return;
-                        }
-                        setSelectedEmployeeId(firstEmp.id);
-                        setFocusCoords(d.coords);
-                      }
+                    icon={employeeMarkerIcons.get(markerKey)!}
+                    zIndexOffset={openFanKey === markerKey ? 1000 : 0}
+                    ref={(m) => {
+                      if (m) markerRefs.current.set(markerKey, m);
+                      else markerRefs.current.delete(markerKey);
                     }}
-                  >
-                    {!isRulerActive && (
-                      <Popup className="geo-popup" minWidth={310} maxWidth={330}>
-                      <div className="p-3 bg-gradient-to-br from-[#0b1220] via-[#0e1726] to-[#0b1220] rounded-xl border border-brand-border/30">
-                        {/* Popup Header */}
-                        <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/5 select-none">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="w-2 h-2 rounded-full bg-brand-accent shadow shadow-brand-accent animate-ping" />
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-100 truncate pr-1">
-                              {d.unidade.nome}
-                            </span>
-                          </div>
-                          <span className="text-[9px] font-black text-brand-accent bg-brand-accent/15 px-2 py-0.5 rounded border border-brand-accent/25 shrink-0">
-                            EFETIVO: {d.emps.length}
-                          </span>
-                        </div>
-
-                        {/* List of collaborators at this location */}
-                        <div className="max-h-52 overflow-y-auto space-y-3 pr-1 styled-scrollbars-light">
-                          {d.emps.map((e) => {
-                            const initials = (e.nome || '?')
-                              .split(' ')
-                              .filter(Boolean)
-                              .slice(0, 2)
-                              .map((n) => n[0]?.toUpperCase())
-                              .join('');
-
-                            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${d.coords[0]},${d.coords[1]}`;
-                            const routeUrl = `https://www.google.com/maps/dir/?api=1&destination=${d.coords[0]},${d.coords[1]}`;
-
-                            return (
-                              <div 
-                                key={e.id} 
-                                className={`p-2 rounded-lg transition border text-slate-100 ${
-                                  selectedEmployeeId === e.id 
-                                    ? 'bg-brand-accent/10 border-brand-accent/40 shadow-inner' 
-                                    : 'bg-black/25 border-white/5 hover:border-brand-border/30'
-                                }`}
-                              >
-                                <div className="flex gap-2.5">
-                                  {e.foto ? (
-                                    <img
-                                      src={e.foto}
-                                      alt={e.nome}
-                                      className="w-12 h-12 rounded-full object-cover border border-white/10 shrink-0"
-                                    />
-                                  ) : (
-                                    <div className="w-12 h-12 rounded-full bg-gradient-to-br from-brand-panel to-brand-bg border border-white/10 flex items-center justify-center shrink-0">
-                                      <span className="text-[11px] font-extrabold text-white">{initials}</span>
-                                    </div>
-                                  )}
-                                  <div className="min-w-0 flex-1">
-                                    <h4 className="font-bold text-[11px] text-white truncate leading-tight select-all">
-                                      {e.nome}
-                                    </h4>
-                                    <p className="text-[9px] text-brand-muted font-bold uppercase truncate leading-none mt-0.5">
-                                      {e.especialidade || 'Função não definida'}
-                                    </p>
-                                    <p className="text-[9px] text-slate-400 truncate leading-relaxed mt-1">
-                                      Matrícula: <span className="font-mono text-white font-semibold">{e.matricula}</span>
-                                    </p>
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-x-2 gap-y-1 mt-2.5 pt-2 border-t border-white/5 text-[9px] text-slate-400 select-none">
-                                  <div className="truncate">Emp: <span className="text-white font-semibold">{e.empresa}</span></div>
-                                  <div className="truncate">Contrato: <span className="text-white font-semibold">{e.contrato}</span></div>
-                                  <div className="truncate col-span-2">Coord: <span className="text-white font-semibold">{e.coordenacao}</span></div>
-                                  {e.telefone && (
-                                    <div className="truncate col-span-2 flex items-center gap-1 mt-0.5">
-                                      <Phone className="w-2.5 h-2.5 text-brand-accent shrink-0" />
-                                      <span className="text-slate-300 font-mono select-all font-semibold">{e.telefone}</span>
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Quick actions inside Card */}
-                                <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-white/5 select-none">
-                                  {onViewEmployee && (
-                                    <button
-                                      onClick={() => onViewEmployee(e)}
-                                      className="flex items-center gap-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 px-2 py-1 rounded text-[9px] font-bold text-white transition cursor-pointer"
-                                    >
-                                      <User className="w-2.5 h-2.5 text-brand-accent" />
-                                      <span>Ver Perfil</span>
-                                    </button>
-                                  )}
-
-                                  {onEditEmployee && (
-                                    <button
-                                      onClick={() => onEditEmployee(e)}
-                                      className="flex items-center gap-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 px-2 py-1 rounded text-[9px] font-bold text-white transition cursor-pointer"
-                                    >
-                                      <Edit className="w-2.5 h-2.5 text-brand-accent" />
-                                      <span>Editar</span>
-                                    </button>
-                                  )}
-
-                                  <button
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(`Lat: ${d.coords[0]}, Lng: ${d.coords[1]}`);
-                                      alert('Coordenadas copiadas para a área de transferência!');
-                                    }}
-                                    className="flex items-center justify-center p-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 rounded text-[9px] text-white hover:text-brand-accent transition cursor-pointer"
-                                    title="Copiar coordenadas"
-                                  >
-                                    <Copy className="w-2.5 h-2.5" />
-                                  </button>
-
-                                  <a
-                                    href={routeUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center gap-1 bg-amber-500/10 border border-amber-500/25 hover:bg-amber-500/20 px-2 py-1 rounded text-[9px] font-bold text-amber-300 transition cursor-pointer"
-                                  >
-                                    <Navigation className="w-2.5 h-2.5" />
-                                    <span>Traçar Rota</span>
-                                  </a>
-
-                                  <a
-                                    href={mapUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center justify-center p-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 rounded text-[9px] text-white hover:text-brand-accent transition cursor-pointer ml-auto"
-                                    title="Abrir no Google Maps"
-                                  >
-                                    <ExternalLink className="w-2.5 h-2.5" />
-                                  </a>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </Popup>
-                    )}
-                  </Marker>
+                    eventHandlers={{ click: (e) => handleEmployeeMarkerClick(d, e) }}
+                  />
                 );
               })}
+
+              {/* Popup do ponto selecionado (aberto pelo núcleo ou por um satélite do menu radial) */}
+              {!onlyUnitsMode && !isRulerActive && popupLocation && (() => {
+                const d = popupLocation;
+                const thisKey = locationKey(d);
+                return (
+                  <Popup
+                    key={thisKey}
+                    position={d.coords}
+                    offset={[0, -13]}
+                    className="geo-popup"
+                    minWidth={310}
+                    maxWidth={330}
+                    eventHandlers={{ remove: () => setPopupKey(k => (k === thisKey ? null : k)) }}
+                  >
+                      <div className="p-3 bg-gradient-to-br from-[#0b1220] via-[#0e1726] to-[#0b1220] rounded-xl border border-brand-border/30">
+                      {/* Popup Header */}
+                      <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/5 select-none">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="w-2 h-2 rounded-full bg-brand-accent shadow shadow-brand-accent animate-ping" />
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-100 truncate pr-1">
+                            {d.unidade.nome}
+                          </span>
+                        </div>
+                        <span className="text-[9px] font-black text-brand-accent bg-brand-accent/15 px-2 py-0.5 rounded border border-brand-accent/25 shrink-0">
+                          EFETIVO: {d.emps.length}
+                        </span>
+                      </div>
+
+                      {/* List of collaborators at this location */}
+                      <div className="max-h-52 overflow-y-auto space-y-3 pr-1 styled-scrollbars-light">
+                        {d.emps.map((e) => {
+                          const initials = (e.nome || '?')
+                            .split(' ')
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .map((n) => n[0]?.toUpperCase())
+                            .join('');
+
+                          const mapUrl = `https://www.google.com/maps/search/?api=1&query=${d.coords[0]},${d.coords[1]}`;
+                          const routeUrl = `https://www.google.com/maps/dir/?api=1&destination=${d.coords[0]},${d.coords[1]}`;
+
+                          return (
+                            <div 
+                              key={e.id} 
+                              data-popup-emp={e.id}
+                              className={`p-2 rounded-lg transition border text-slate-100 ${
+                                selectedEmployeeId === e.id 
+                                  ? 'bg-brand-accent/10 border-brand-accent/40 shadow-inner' 
+                                  : 'bg-black/25 border-white/5 hover:border-brand-border/30'
+                              }`}
+                            >
+                              <div className="flex gap-2.5">
+                                {e.foto ? (
+                                  <img
+                                    src={e.foto}
+                                    alt={e.nome}
+                                    className="w-12 h-12 rounded-full object-cover border border-white/10 shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-12 h-12 rounded-full bg-gradient-to-br from-brand-panel to-brand-bg border border-white/10 flex items-center justify-center shrink-0">
+                                    <span className="text-[11px] font-extrabold text-white">{initials}</span>
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <h4 className="font-bold text-[11px] text-white truncate leading-tight select-all">
+                                    {e.nome}
+                                  </h4>
+                                  <p className="text-[9px] text-brand-muted font-bold uppercase truncate leading-none mt-0.5">
+                                    {e.especialidade || 'Função não definida'}
+                                  </p>
+                                  <p className="text-[9px] text-slate-400 truncate leading-relaxed mt-1">
+                                    Matrícula: <span className="font-mono text-white font-semibold">{e.matricula}</span>
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-x-2 gap-y-1 mt-2.5 pt-2 border-t border-white/5 text-[9px] text-slate-400 select-none">
+                                <div className="truncate">Emp: <span className="text-white font-semibold">{e.empresa}</span></div>
+                                <div className="truncate">Contrato: <span className="text-white font-semibold">{e.contrato}</span></div>
+                                <div className="truncate col-span-2">Coord: <span className="text-white font-semibold">{e.coordenacao}</span></div>
+                                {e.telefone && (
+                                  <div className="truncate col-span-2 flex items-center gap-1 mt-0.5">
+                                    <Phone className="w-2.5 h-2.5 text-brand-accent shrink-0" />
+                                    <span className="text-slate-300 font-mono select-all font-semibold">{e.telefone}</span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Quick actions inside Card */}
+                              <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-white/5 select-none">
+                                {onViewEmployee && (
+                                  <button
+                                    onClick={() => onViewEmployee(e)}
+                                    className="flex items-center gap-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 px-2 py-1 rounded text-[9px] font-bold text-white transition cursor-pointer"
+                                  >
+                                    <User className="w-2.5 h-2.5 text-brand-accent" />
+                                    <span>Ver Perfil</span>
+                                  </button>
+                                )}
+
+                                {onEditEmployee && (
+                                  <button
+                                    onClick={() => onEditEmployee(e)}
+                                    className="flex items-center gap-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 px-2 py-1 rounded text-[9px] font-bold text-white transition cursor-pointer"
+                                  >
+                                    <Edit className="w-2.5 h-2.5 text-brand-accent" />
+                                    <span>Editar</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(`Lat: ${d.coords[0]}, Lng: ${d.coords[1]}`);
+                                    alert('Coordenadas copiadas para a área de transferência!');
+                                  }}
+                                  className="flex items-center justify-center p-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 rounded text-[9px] text-white hover:text-brand-accent transition cursor-pointer"
+                                  title="Copiar coordenadas"
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                </button>
+
+                                <a
+                                  href={routeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center gap-1 bg-amber-500/10 border border-amber-500/25 hover:bg-amber-500/20 px-2 py-1 rounded text-[9px] font-bold text-amber-300 transition cursor-pointer"
+                                >
+                                  <Navigation className="w-2.5 h-2.5" />
+                                  <span>Traçar Rota</span>
+                                </a>
+
+                                <a
+                                  href={mapUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-center p-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 rounded text-[9px] text-white hover:text-brand-accent transition cursor-pointer ml-auto"
+                                  title="Abrir no Google Maps"
+                                >
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </Popup>
+                );
+              })()}
+
+              <FanDismissHandler onDismiss={() => setOpenFanKey(null)} />
 
               {/* Live coordinates / Geolocation marker */}
               {userLocation && (
