@@ -513,6 +513,180 @@ async function fetchOsrmRoutes(
   }
 }
 
+// Cartão do popup de funcionários, na mesma linguagem do menu radial:
+// faixa de avatares (os mesmos círculos do leque) + pessoa em destaque.
+function EmployeePopupCard({
+  d,
+  selectedEmployeeId,
+  onSelect,
+  onViewEmployee,
+  onEditEmployee,
+}: {
+  d: { unidade: Unidade; coords: [number, number]; emps: Employee[] };
+  selectedEmployeeId: string | null;
+  onSelect: (id: string) => void;
+  onViewEmployee?: (emp: Employee) => void;
+  onEditEmployee?: (emp: Employee) => void;
+}) {
+  const featured = d.emps.find(e => e.id === selectedEmployeeId) ?? d.emps[0];
+  const [copied, setCopied] = useState(false);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    const container = cardRef.current?.closest<HTMLElement>('.leaflet-container');
+    if (!container) return;
+    // 96px = respiro para a ponta do popup, o selo de fechar e o marcador.
+    const measure = () => setMaxHeight(Math.max(240, container.clientHeight - 96));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, []);
+
+  // Mantém o avatar escolhido visível na faixa.
+  useEffect(() => {
+    const strip = stripRef.current;
+    const chip = strip?.querySelector<HTMLElement>(`[data-chip-id="${CSS.escape(String(featured.id))}"]`);
+    if (!strip || !chip) return;
+    const left = chip.offsetLeft - strip.clientWidth / 2 + chip.clientWidth / 2;
+    strip.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+  }, [featured.id]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  const mapUrl = `https://www.google.com/maps/search/?api=1&query=${d.coords[0]},${d.coords[1]}`;
+  const routeUrl = `https://www.google.com/maps/dir/?api=1&destination=${d.coords[0]},${d.coords[1]}`;
+  const index = d.emps.findIndex(e => e.id === featured.id);
+
+  const renderAvatar = (emp: Employee, size: 'chip' | 'hero') => (
+    <span className={`geo-card__avatar geo-card__avatar--${size}`}>
+      {emp.foto && <img src={emp.foto} alt="" loading="lazy" onError={(ev) => ev.currentTarget.remove()} />}
+      <span>{getInitials(emp.nome)}</span>
+    </span>
+  );
+
+  const details: { label: string; value?: string }[] = [
+    { label: 'Empresa', value: featured.empresa },
+    { label: 'Contrato', value: featured.contrato },
+    { label: 'Coordenação', value: featured.coordenacao },
+  ];
+
+  return (
+    <div className="geo-card" ref={cardRef} style={{ maxHeight }}>
+      {/* Cabeçalho: unidade + efetivo */}
+      <div className="geo-card__head">
+        <div className="min-w-0 flex-1">
+          <p className="geo-card__unit" title={d.unidade.nome}>{d.unidade.nome}</p>
+          <p className="geo-card__meta">
+            {d.emps.length === 1 ? '1 funcionário' : `${d.emps.length} funcionários`}
+          </p>
+        </div>
+        {/* Ações do local: mesmos círculos do leque */}
+        <div className="geo-card__icons">
+          <a href={routeUrl} target="_blank" rel="noopener noreferrer" className="geo-card__icon geo-card__icon--route" title="Traçar rota até o local" aria-label="Traçar rota até o local">
+            <Navigation className="w-3.5 h-3.5" />
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(`Lat: ${d.coords[0]}, Lng: ${d.coords[1]}`).then(() => setCopied(true)).catch(() => {});
+            }}
+            className={`geo-card__icon${copied ? ' is-done' : ''}`}
+            title={copied ? 'Coordenadas copiadas' : 'Copiar coordenadas'}
+            aria-label={copied ? 'Coordenadas copiadas' : 'Copiar coordenadas'}
+          >
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          </button>
+          <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="geo-card__icon" title="Abrir no Google Maps" aria-label="Abrir no Google Maps">
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </div>
+
+      {/* Faixa de avatares (espelha o leque do marcador) */}
+      {d.emps.length > 1 && (
+        <div ref={stripRef} className="geo-card__strip" role="tablist" aria-label="Funcionários neste local">
+          {d.emps.map((emp) => {
+            const active = emp.id === featured.id;
+            return (
+              <button
+                key={emp.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-chip-id={emp.id}
+                title={emp.nome}
+                onClick={() => onSelect(emp.id)}
+                className={`geo-card__chip${active ? ' is-active' : ''}`}
+              >
+                {renderAvatar(emp, 'chip')}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pessoa em destaque */}
+      <div className="geo-card__body styled-scrollbars-light" key={featured.id}>
+        <div className="geo-card__person">
+          {renderAvatar(featured, 'hero')}
+          <div className="min-w-0 flex-1">
+            <h4 className="geo-card__name" title={featured.nome}>{featured.nome}</h4>
+            <p className="geo-card__role">{featured.especialidade || 'Função não definida'}</p>
+            <p className="geo-card__id">
+              Matrícula <span>{featured.matricula || '—'}</span>
+              {d.emps.length > 1 && <span className="geo-card__pos">{index + 1} de {d.emps.length}</span>}
+            </p>
+          </div>
+        </div>
+
+        <dl className="geo-card__details">
+          {details.map(item => (
+            <div key={item.label} className={item.label === 'Coordenação' ? 'col-span-2' : ''}>
+              <dt>{item.label}</dt>
+              <dd title={item.value || undefined}>{item.value || '—'}</dd>
+            </div>
+          ))}
+          {featured.telefone && (
+            <div className="col-span-2">
+              <dt>Telefone</dt>
+              <dd>
+                <a href={`tel:${featured.telefone.replace(/\D/g, '')}`} className="geo-card__phone">
+                  <Phone className="w-3 h-3 shrink-0" />
+                  {featured.telefone}
+                </a>
+              </dd>
+            </div>
+          )}
+        </dl>
+
+        {(onViewEmployee || onEditEmployee) && (
+        <div className="geo-card__actions">
+          {onViewEmployee && (
+            <button type="button" onClick={() => onViewEmployee(featured)} className="geo-card__btn geo-card__btn--primary">
+              <User className="w-3.5 h-3.5" />
+              Ver perfil
+            </button>
+          )}
+          {onEditEmployee && (
+            <button type="button" onClick={() => onEditEmployee(featured)} className="geo-card__btn">
+              <Edit className="w-3.5 h-3.5" />
+              Editar
+            </button>
+          )}
+        </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function LotacoesMapModal({
   isOpen,
   onClose,
@@ -1072,25 +1246,6 @@ export function LotacoesMapModal({
     }
   }, [isRulerActive, onlyUnitsMode]);
 
-  // Ao abrir o popup a partir de um satélite, rola a lista até o funcionário escolhido.
-  useEffect(() => {
-    if (!popupKey || !selectedEmployeeId) return;
-    // O conteúdo do popup é montado após o evento popupopen: tenta por alguns quadros.
-    let frame = 0;
-    let attempts = 0;
-    const tryScroll = () => {
-      const card = document.querySelector<HTMLElement>(`.geo-popup [data-popup-emp="${CSS.escape(String(selectedEmployeeId))}"]`);
-      const list = card?.closest<HTMLElement>('.overflow-y-auto');
-      if (card && list) {
-        list.scrollTop += card.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
-        return;
-      }
-      if (++attempts < 20) frame = requestAnimationFrame(tryScroll);
-    };
-    frame = requestAnimationFrame(tryScroll);
-    return () => cancelAnimationFrame(frame);
-  }, [popupKey, selectedEmployeeId]);
-
   const handleEmployeeMarkerClick = (
     d: { unidade: Unidade; coords: [number, number]; emps: Employee[] },
     e: L.LeafletMouseEvent
@@ -1379,7 +1534,7 @@ export function LotacoesMapModal({
         <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
           
           {/* Lado Esquerdo - Mapa Interativo (70%) */}
-          <div className="flex-1 relative bg-black/80 flex flex-col overflow-hidden min-h-[350px]">
+          <div className={`flex-1 relative bg-black/80 flex flex-col overflow-hidden min-h-[350px]${popupKey ? ' has-geo-card' : ''}`}>
             <MapContainer
               center={[-8.05428, -34.8813]}
               zoom={9}
@@ -1466,144 +1621,20 @@ export function LotacoesMapModal({
                   <Popup
                     key={thisKey}
                     position={d.coords}
-                    offset={[0, -13]}
-                    className="geo-popup"
-                    minWidth={310}
-                    maxWidth={330}
+                    offset={[0, -16]}
+                    className="geo-popup geo-popup--card"
+                    minWidth={288}
+                    maxWidth={288}
+                    autoPanPadding={[16, 16]}
                     eventHandlers={{ remove: () => setPopupKey(k => (k === thisKey ? null : k)) }}
                   >
-                      <div className="p-3 bg-gradient-to-br from-[#0b1220] via-[#0e1726] to-[#0b1220] rounded-xl border border-brand-border/30">
-                      {/* Popup Header */}
-                      <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/5 select-none">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="w-2 h-2 rounded-full bg-brand-accent shadow shadow-brand-accent animate-ping" />
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-100 truncate pr-1">
-                            {d.unidade.nome}
-                          </span>
-                        </div>
-                        <span className="text-[9px] font-black text-brand-accent bg-brand-accent/15 px-2 py-0.5 rounded border border-brand-accent/25 shrink-0">
-                          EFETIVO: {d.emps.length}
-                        </span>
-                      </div>
-
-                      {/* List of collaborators at this location */}
-                      <div className="max-h-52 overflow-y-auto space-y-3 pr-1 styled-scrollbars-light">
-                        {d.emps.map((e) => {
-                          const initials = (e.nome || '?')
-                            .split(' ')
-                            .filter(Boolean)
-                            .slice(0, 2)
-                            .map((n) => n[0]?.toUpperCase())
-                            .join('');
-
-                          const mapUrl = `https://www.google.com/maps/search/?api=1&query=${d.coords[0]},${d.coords[1]}`;
-                          const routeUrl = `https://www.google.com/maps/dir/?api=1&destination=${d.coords[0]},${d.coords[1]}`;
-
-                          return (
-                            <div 
-                              key={e.id} 
-                              data-popup-emp={e.id}
-                              className={`p-2 rounded-lg transition border text-slate-100 ${
-                                selectedEmployeeId === e.id 
-                                  ? 'bg-brand-accent/10 border-brand-accent/40 shadow-inner' 
-                                  : 'bg-black/25 border-white/5 hover:border-brand-border/30'
-                              }`}
-                            >
-                              <div className="flex gap-2.5">
-                                {e.foto ? (
-                                  <img
-                                    src={e.foto}
-                                    alt={e.nome}
-                                    className="w-12 h-12 rounded-full object-cover border border-white/10 shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-12 h-12 rounded-full bg-gradient-to-br from-brand-panel to-brand-bg border border-white/10 flex items-center justify-center shrink-0">
-                                    <span className="text-[11px] font-extrabold text-white">{initials}</span>
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  <h4 className="font-bold text-[11px] text-white truncate leading-tight select-all">
-                                    {e.nome}
-                                  </h4>
-                                  <p className="text-[9px] text-brand-muted font-bold uppercase truncate leading-none mt-0.5">
-                                    {e.especialidade || 'Função não definida'}
-                                  </p>
-                                  <p className="text-[9px] text-slate-400 truncate leading-relaxed mt-1">
-                                    Matrícula: <span className="font-mono text-white font-semibold">{e.matricula}</span>
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-x-2 gap-y-1 mt-2.5 pt-2 border-t border-white/5 text-[9px] text-slate-400 select-none">
-                                <div className="truncate">Emp: <span className="text-white font-semibold">{e.empresa}</span></div>
-                                <div className="truncate">Contrato: <span className="text-white font-semibold">{e.contrato}</span></div>
-                                <div className="truncate col-span-2">Coord: <span className="text-white font-semibold">{e.coordenacao}</span></div>
-                                {e.telefone && (
-                                  <div className="truncate col-span-2 flex items-center gap-1 mt-0.5">
-                                    <Phone className="w-2.5 h-2.5 text-brand-accent shrink-0" />
-                                    <span className="text-slate-300 font-mono select-all font-semibold">{e.telefone}</span>
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Quick actions inside Card */}
-                              <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-white/5 select-none">
-                                {onViewEmployee && (
-                                  <button
-                                    onClick={() => onViewEmployee(e)}
-                                    className="flex items-center gap-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 px-2 py-1 rounded text-[9px] font-bold text-white transition cursor-pointer"
-                                  >
-                                    <User className="w-2.5 h-2.5 text-brand-accent" />
-                                    <span>Ver Perfil</span>
-                                  </button>
-                                )}
-
-                                {onEditEmployee && (
-                                  <button
-                                    onClick={() => onEditEmployee(e)}
-                                    className="flex items-center gap-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 px-2 py-1 rounded text-[9px] font-bold text-white transition cursor-pointer"
-                                  >
-                                    <Edit className="w-2.5 h-2.5 text-brand-accent" />
-                                    <span>Editar</span>
-                                  </button>
-                                )}
-
-                                <button
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(`Lat: ${d.coords[0]}, Lng: ${d.coords[1]}`);
-                                    alert('Coordenadas copiadas para a área de transferência!');
-                                  }}
-                                  className="flex items-center justify-center p-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 rounded text-[9px] text-white hover:text-brand-accent transition cursor-pointer"
-                                  title="Copiar coordenadas"
-                                >
-                                  <Copy className="w-2.5 h-2.5" />
-                                </button>
-
-                                <a
-                                  href={routeUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex items-center gap-1 bg-amber-500/10 border border-amber-500/25 hover:bg-amber-500/20 px-2 py-1 rounded text-[9px] font-bold text-amber-300 transition cursor-pointer"
-                                >
-                                  <Navigation className="w-2.5 h-2.5" />
-                                  <span>Traçar Rota</span>
-                                </a>
-
-                                <a
-                                  href={mapUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex items-center justify-center p-1 bg-brand-panel/40 border border-brand-border/40 hover:bg-brand-panel-light/60 rounded text-[9px] text-white hover:text-brand-accent transition cursor-pointer ml-auto"
-                                  title="Abrir no Google Maps"
-                                >
-                                  <ExternalLink className="w-2.5 h-2.5" />
-                                </a>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <EmployeePopupCard
+                      d={d}
+                      selectedEmployeeId={selectedEmployeeId}
+                      onSelect={setSelectedEmployeeId}
+                      onViewEmployee={onViewEmployee}
+                      onEditEmployee={onEditEmployee}
+                    />
                   </Popup>
                 );
               })()}
@@ -1704,7 +1735,7 @@ export function LotacoesMapModal({
             </MapContainer>
 
             {/* Custom Interactive Floating Map Controls */}
-            <div className="absolute top-4 left-4 z-[999] flex flex-col gap-2 select-none">
+            <div className="geo-map-overlay absolute top-4 left-4 z-[999] flex flex-col gap-2 select-none">
               
               {/* Tile Styles Card Selector (click-toggle for touch support) */}
               <div className="relative">
@@ -1786,7 +1817,7 @@ export function LotacoesMapModal({
             </div>
 
             {/* Top-Right Ruler Measure Toolbar */}
-            <div className="absolute top-4 right-4 z-[999] flex flex-col items-end gap-1.5 select-none max-w-[calc(100%-1rem)]">
+            <div className="geo-map-overlay absolute top-4 right-4 z-[999] flex flex-col items-end gap-1.5 select-none max-w-[calc(100%-1rem)]">
               {isRulerActive && (
                 <div className="flex flex-col gap-1.5 bg-[#0c1322]/95 backdrop-blur px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-brand-accent/30 text-white text-[10px] shadow-lg animate-scale-in w-[min(280px,72vw)] sm:w-[320px]">
                   {/* Status / hint */}
